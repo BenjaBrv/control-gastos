@@ -9,7 +9,7 @@ import {
 import { promisify } from "node:util";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
-import { validTransaction } from "../src/model.js";
+import { validTransaction, validPlan } from "../src/model.js";
 const scrypt = promisify(scryptCallback);
 const currencies = ["EUR", "CLP", "MXN", "USD", "COP", "ARS", "PEN"];
 export function createApp({
@@ -29,10 +29,20 @@ export function createApp({
       "Referrer-Policy": "same-origin",
       "X-Frame-Options": "DENY",
       "Content-Security-Policy":
-        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
     });
     if (secure) res.set("Strict-Transport-Security", "max-age=31536000");
     next();
+  });
+  // Only serve the four local OCR assets. WebAssembly is limited to the worker.
+  for (const [file,source] of Object.entries({
+    "worker.min.js":"tesseract.js/dist/worker.min.js",
+    "tesseract-core-lstm.wasm.js":"tesseract.js-core/tesseract-core-lstm.wasm.js",
+    ...Object.fromEntries(["deu","spa"].map(lang=>[lang+".traineddata.gz",
+      "@tesseract.js-data/"+lang+"/4.0.0_best_int/"+lang+".traineddata.gz"]))
+  })) app.get("/ocr/"+file, (req,res)=>{
+    res.set("Content-Security-Policy","default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'");
+    res.sendFile(path.resolve("node_modules",source));
   });
   app.use("/api", (req, res, next) => {
     res.set("Cache-Control", "no-store");
@@ -183,7 +193,7 @@ export function createApp({
   app.put("/api/state", auth, (req, res) => {
     const { state, revision } = req.body;
     if (
-      !state ||
+      !state || !validPlan(state.plan) ||
       !currencies.includes(state.currency) ||
       !Number.isFinite(state.initialBalance) ||
       Math.abs(state.initialBalance) > 1e12 ||
@@ -202,11 +212,17 @@ export function createApp({
       return res.status(400).json({ error: "Datos no válidos." });
     if (!Number.isInteger(revision))
       return res.status(400).json({ error: "Versión no válida" });
+    const plan = state.plan ?? JSON.parse(req.user.state).plan;
     const clean = {
+      ...(plan && { plan: {
+        accent:plan.accent, font:plan.font, backdrop:plan.backdrop, theme: plan.theme, until: plan.until, budgets: plan.budgets,
+        reserves: plan.reserves.map(({name,amount}) => ({name,amount})),
+      }}),
       currency: state.currency,
       initialBalance: state.initialBalance,
       transactions: state.transactions.map(
-        ({ id, type, amount, note, category, date }) => ({
+        ({ id, type, amount, note, category, date, item, quantity }) => ({
+          item, quantity,
           id,
           type,
           amount,

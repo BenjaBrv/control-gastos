@@ -36,6 +36,7 @@ test("cuentas, aislamiento, sincronización, conflictos y cierre de sesión", as
     const state = {
       currency: "EUR",
       initialBalance: 500,
+      plan: {theme:"night",until:"2027-01-01",reserves:[{name:"Viaje",amount:10.25}],budgets:{Ocio:30}},
       transactions: [
         {
           id: "one",
